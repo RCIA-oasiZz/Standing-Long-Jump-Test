@@ -55,51 +55,6 @@ class ScaleLineTracker:
 
 RTSP_URL = "rtsp://admin:Abcd1234@192.168.112.251:554/cam/realmonitor?channel=1&subtype=0"
 
-# White line detection HSV range (low saturation, high value = white)
-LOWER_WHITE = np.array([0, 0, 160])
-UPPER_WHITE = np.array([180, 80, 255])
-
-
-def extract_white_mask(roi_img):
-    """Extract white line mask from ROI image using HSV filtering + morphology."""
-    hsv = cv2.cvtColor(roi_img, cv2.COLOR_BGR2HSV)
-    mask = cv2.inRange(hsv, LOWER_WHITE, UPPER_WHITE)
-
-    # Morphological cleanup: close gaps in lines, remove noise
-    w = roi_img.shape[1]
-    k_size = max(3, w // 80)  # adaptive kernel size
-    kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (k_size, 1))  # horizontal
-    kernel_open = cv2.getStructuringElement(cv2.MORPH_RECT, (1, k_size))   # vertical
-
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel_close, iterations=2)
-    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel_open, iterations=1)
-    return mask
-
-
-def perspective_correct(img, src_corners, output_w, output_h):
-    """Apply perspective transform to rectify a quadrilateral region.
-
-    Args:
-        img: Source image
-        src_corners: 4 corner points ordered as [TL, TR, BR, BL]
-        output_w, output_h: Output image dimensions
-
-    Returns:
-        warped: Rectified image
-        M: 3x3 perspective transform matrix
-    """
-    dst_corners = np.array([
-        [0, 0],
-        [output_w - 1, 0],
-        [output_w - 1, output_h - 1],
-        [0, output_h - 1],
-    ], dtype=np.float32)
-
-    M = cv2.getPerspectiveTransform(src_corners, dst_corners)
-    warped = cv2.warpPerspective(img, M, (output_w, output_h))
-    return warped, M
-
-
 # 1. 定义地垫物理边界的四个角 (左上, 右上, 右下, 左下)
 # 【注意】：请根据画面重新微调这四个点。
 # 假设画面左边是 50cm，右边是 300cm。
