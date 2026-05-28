@@ -15,8 +15,10 @@ def test_extract_white_mask_finds_white_on_green():
 
     mask = extract_white_mask(img)
 
-    assert np.sum(mask[45:55, :]) > 0, "White stripe should be detected"
-    assert np.sum(mask[0:40, :]) == 0, "Green background should not be detected"
+    # White stripe (10 rows x 200 cols) should produce substantial mask response
+    assert np.sum(mask[45:55, :]) > 0.5 * 10 * 200 * 255, "White stripe should be mostly detected"
+    # Green background and gap rows should not be detected
+    assert np.sum(mask[0:44, :]) == 0, "Green background should not be detected"
 
 
 def test_extract_white_mask_rejects_colored_regions():
@@ -26,4 +28,7 @@ def test_extract_white_mask_rejects_colored_regions():
     img[45:55, :] = [255, 255, 255]
 
     mask = extract_white_mask(img)
-    assert np.sum(mask[0:40, :]) == 0, "Red should not be detected as white"
+    # White stripe should still be detected
+    assert np.sum(mask[45:55, :]) > 0, "White stripe should be detected"
+    # Red background should not be detected
+    assert np.sum(mask[0:44, :]) == 0, "Red should not be detected as white"

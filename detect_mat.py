@@ -16,7 +16,7 @@ def extract_white_mask(roi_img):
     mask = cv2.inRange(hsv, LOWER_WHITE, UPPER_WHITE)
 
     # Morphological cleanup: close gaps in lines, remove noise
-    h, w = roi_img.shape[:2]
+    w = roi_img.shape[1]
     k_size = max(3, w // 80)  # adaptive kernel size
     kernel_close = cv2.getStructuringElement(cv2.MORPH_RECT, (k_size, 1))  # horizontal
     kernel_open = cv2.getStructuringElement(cv2.MORPH_RECT, (1, k_size))   # vertical
