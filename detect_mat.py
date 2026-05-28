@@ -26,6 +26,30 @@ def extract_white_mask(roi_img):
     return mask
 
 
+def perspective_correct(img, src_corners, output_w, output_h):
+    """Apply perspective transform to rectify a quadrilateral region.
+
+    Args:
+        img: Source image
+        src_corners: 4 corner points ordered as [TL, TR, BR, BL]
+        output_w, output_h: Output image dimensions
+
+    Returns:
+        warped: Rectified image
+        M: 3x3 perspective transform matrix
+    """
+    dst_corners = np.array([
+        [0, 0],
+        [output_w - 1, 0],
+        [output_w - 1, output_h - 1],
+        [0, output_h - 1],
+    ], dtype=np.float32)
+
+    M = cv2.getPerspectiveTransform(src_corners, dst_corners)
+    warped = cv2.warpPerspective(img, M, (output_w, output_h))
+    return warped, M
+
+
 # 1. 定义地垫物理边界的四个角 (左上, 右上, 右下, 左下)
 # 【注意】：请根据画面重新微调这四个点。
 # 假设画面左边是 50cm，右边是 300cm。
