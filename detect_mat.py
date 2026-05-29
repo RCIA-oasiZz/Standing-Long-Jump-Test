@@ -59,10 +59,10 @@ RTSP_URL = "rtsp://admin:Abcd1234@192.168.112.251:554/cam/realmonitor?channel=1&
 # 【注意】：请根据画面重新微调这四个点。
 # 假设画面左边是 50cm，右边是 300cm。
 CORNERS_RATIO = np.array([
-    [0.10, 0.40],  # TL 左上 (对应 50cm 处的上边缘)
-    [0.90, 0.40],  # TR 右上 (对应 300cm 处的上边缘)
-    [0.90, 0.60],  # BR 右下 (对应 300cm 处的下边缘)
-    [0.10, 0.60],  # BL 左下 (对应 50cm 处的下边缘)
+    [0.37, 0.47],  # TL 左上 (对应 50cm 处的上边缘)
+    [0.81, 0.48],  # TR 右上 (对应 300cm 处的上边缘)
+    [0.88, 0.60],  # BR 右下 (对应 300cm 处的下边缘)
+    [0.34, 0.61],  # BL 左下 (对应 50cm 处的下边缘)
 ])
 
 def process_frame(frame, tracker=None):
@@ -88,22 +88,38 @@ def process_frame(frame, tracker=None):
     matrix = cv2.getPerspectiveTransform(pts_src, pts_dst)
     warped = cv2.warpPerspective(frame, matrix, (WARP_W, WARP_H))
 
-    # --- 2. 形态学顶帽滤波 (提取竖向白线) ---
+    # --- 2. 形态学顶帽滤波 (提取竖向白线，容忍轻微倾斜) ---
     gray = cv2.cvtColor(warped, cv2.COLOR_BGR2GRAY)
 
-    # 【修改】：构建一个竖向的矩形结构元素，宽3高30，专抓竖向线条，忽略横向干扰
-    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 30))
+    # 宽核 (7, 30)：水平方向放宽，捕捉倾斜线条
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 30))
     tophat = cv2.morphologyEx(gray, cv2.MORPH_TOPHAT, kernel)
 
     # 二值化滤除噪点
     _, binary = cv2.threshold(tophat, 40, 255, cv2.THRESH_BINARY)
 
-    # --- 3. 一维积分投影 (沿 X 轴方向寻找竖线的波峰) ---
-    # 【修改】：沿列求和 (axis=0)，得到长度为 WARP_W (1000) 的一维数组
-    projection = np.sum(binary, axis=0)
+    # --- 3. 倾斜感知投影 (Multi-Slope Shear Projection) ---
+    # 相机偏置导致线条倾斜，且倾斜随 X 增加而增大
+    # 对每个斜率逐行偏移后沿列求和，取各列最大值
+    TILT_MAX = 0.15  # 最大倾斜斜率，根据实际调整（增大 = 容忍更大倾斜）
+    N_SLOPES = 7     # 采样斜率数量
+    slopes = np.linspace(0, TILT_MAX, N_SLOPES)
+    max_proj = np.zeros(WARP_W, dtype=np.float64)
+
+    for slope in slopes:
+        sheared = np.zeros_like(binary, dtype=np.float64)
+        for r in range(WARP_H):
+            s = int(round(slope * r))
+            if s == 0:
+                sheared[r, :] = binary[r, :]
+            else:
+                sheared[r, :-s] = binary[r, s:]  # 左移，右端补零
+        col_sum = np.sum(sheared, axis=0)
+        max_proj = np.maximum(max_proj, col_sum)
+
+    projection = max_proj
 
     # --- 4. 寻峰算法 (Peak Detection) ---
-    # min_peak_height: 竖线高度约为 WARP_H，假设线条至少保留了一半的长度 (比如200像素高)
     min_peak_height = 255 * (WARP_H // 2)
     peaks, _ = find_peaks(projection, height=min_peak_height, distance=15)
 
