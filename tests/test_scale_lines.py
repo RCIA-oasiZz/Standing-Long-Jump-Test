@@ -40,7 +40,7 @@ def test_end_to_end_scale_detection():
         x_pixel = int(x_ratio * frame_w)
         cv2.rectangle(frame, (x_pixel - 2, mat_y_start), (x_pixel + 2, mat_y_end), (255, 255, 255), -1)
 
-    display, warped_display, binary = process_frame(frame)
+    display, warped_display, binary, projection = process_frame(frame)
 
     assert warped_display.shape == (400, 1000, 3)
     assert np.sum(binary) > 0, "Binary should contain detected lines"

@@ -142,45 +142,108 @@ def process_frame(frame, tracker=None):
             is_major_line = peak_val > (255 * (WARP_H * 0.8))
 
             cm_value = (peak_x - x_zero) / px_per_cm
-            # 吸附到最近的 5cm
             cm_rounded = round(cm_value / 5.0) * 5
 
             raw_detections.append((peak_x, cm_rounded))
     elif len(peaks) == 1:
-        # 只检测到一条线，无法确定比例，标记为起点
         raw_detections.append((peaks[0], 0))
 
-    # If tracker provided, update and get stabilized values
+    # 稳定化
     if tracker is not None:
         tracker.update(raw_detections)
-        stable = tracker.get_stable()
-        draw_detections = stable
+        draw_detections = tracker.get_stable()
     else:
         draw_detections = raw_detections
 
+    # --- 6. 在俯视图和原图上绘制刻度线 ---
+    inv_matrix = np.linalg.inv(matrix)
+
     for peak_x, cm_rounded in draw_detections:
-        peak_val = projection[peak_x] if peak_x < len(projection) else 0
+        peak_val = projection[int(peak_x)] if int(peak_x) < len(projection) else 0
         is_major_line = peak_val > (255 * (WARP_H * 0.8))
         is_zero_line = (cm_rounded == 0)
 
         if is_zero_line:
-            color = (0, 255, 255)  # 黄色 = 起点
+            color = (0, 255, 255)
             thickness = 3
+            label = "START"
         elif is_major_line:
-            color = (0, 0, 255)    # 红色 = 大刻度线
+            color = (0, 0, 255)
             thickness = 2
+            label = f"{int(cm_rounded)}"
         else:
-            color = (255, 0, 0)    # 蓝色 = 小刻度线
+            color = (255, 0, 0)
             thickness = 1
+            label = f"{int(cm_rounded)}"
 
-        cv2.line(warped_display, (peak_x, 0), (peak_x, WARP_H), color, thickness)
-
+        # 俯视图
+        cv2.line(warped_display, (int(peak_x), 0), (int(peak_x), WARP_H), color, thickness)
         text_y = 30 if is_major_line else WARP_H - 20
-        label = "START" if is_zero_line else f"{int(cm_rounded)}"
-        cv2.putText(warped_display, label, (peak_x + 5, text_y),
+        cv2.putText(warped_display, label, (int(peak_x) + 5, text_y),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
-    return display, warped_display, binary
+        # 反投影到原图
+        pt_top = np.array([[[peak_x, 0]]], dtype=np.float32)
+        pt_bot = np.array([[[peak_x, WARP_H - 1]]], dtype=np.float32)
+        orig_top = cv2.perspectiveTransform(pt_top, inv_matrix)[0][0]
+        orig_bot = cv2.perspectiveTransform(pt_bot, inv_matrix)[0][0]
+        x1, y1 = int(orig_top[0]), int(orig_top[1])
+        x2, y2 = int(orig_bot[0]), int(orig_bot[1])
+        cv2.line(display, (x1, y1), (x2, y2), color, thickness)
+        mx, my = (x1 + x2) // 2, (y1 + y2) // 2
+        cv2.putText(display, label, (mx + 5, my), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+
+    return display, warped_display, binary, projection
+
+def draw_lines_on_original(display, warped_detections, inv_matrix, pts_src):
+    """将俯视图中检测到的刻度线反投影回原图并绘制。"""
+    # 画 ROI 四边形
+    cv2.polylines(display, [pts_src.astype(np.int32)], True, (0, 255, 255), 2)
+
+    for peak_x, cm_rounded in warped_detections:
+        is_zero_line = (cm_rounded == 0)
+
+        # 取俯视图中线的上下两个端点
+        pt_top = np.array([[[peak_x, 0]]], dtype=np.float32)
+        pt_bot = np.array([[[peak_x, 399]]], dtype=np.float32)  # WARP_H-1
+
+        # 反投影到原图坐标
+        orig_top = cv2.perspectiveTransform(pt_top, inv_matrix)[0][0]
+        orig_bot = cv2.perspectiveTransform(pt_bot, inv_matrix)[0][0]
+
+        x1, y1 = int(orig_top[0]), int(orig_top[1])
+        x2, y2 = int(orig_bot[0]), int(orig_bot[1])
+
+        if is_zero_line:
+            color = (0, 255, 255)
+            thickness = 3
+            label = "START"
+        elif cm_rounded % 10 == 0:
+            color = (0, 0, 255)
+            thickness = 2
+            label = f"{int(cm_rounded)}"
+        else:
+            color = (255, 0, 0)
+            thickness = 1
+            label = f"{int(cm_rounded)}"
+
+        cv2.line(display, (x1, y1), (x2, y2), color, thickness)
+
+        # 文字画在线的中点旁边
+        mx, my = (x1 + x2) // 2, (y1 + y2) // 2
+        cv2.putText(display, label, (mx + 5, my), cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
+
+
+def draw_projection_debug(projection, WARP_H):
+    """将投影信号可视化为一张小图，用于调试抖动来源。"""
+    h, w = 200, len(projection)
+    img = np.zeros((h, w, 3), dtype=np.uint8)
+    max_val = np.max(projection) if np.max(projection) > 0 else 1
+    for x in range(w):
+        bar_h = int(projection[x] / max_val * h)
+        cv2.line(img, (x, h - bar_h), (x, h), (0, 255, 0), 1)
+    return img
+
 
 def main():
     cap = cv2.VideoCapture(RTSP_URL)
@@ -201,11 +264,15 @@ def main():
             cap = cv2.VideoCapture(RTSP_URL)
             continue
 
-        display, warped_display, binary = process_frame(frame, tracker=tracker)
+        display, warped_display, binary, projection = process_frame(frame, tracker=tracker)
 
-        cv2.imshow("Original Frame with ROI", display)
+        # 投影信号调试窗口（观察信号稳定性）
+        proj_img = draw_projection_debug(projection, 400)
+
+        cv2.imshow("Original + Scale Lines", display)
         cv2.imshow("Bird-eye View (Warped)", warped_display)
         cv2.imshow("Lines Extracted (Binary)", binary)
+        cv2.imshow("Projection Signal", proj_img)
 
         key = cv2.waitKey(1) & 0xFF
         if key == ord('q'):
