@@ -129,28 +129,26 @@ def process_frame(frame, tracker=None):
 
     cv2.polylines(display, [pts_src.astype(np.int32)], True, (0, 255, 255), 2)
 
-    # 物理映射逻辑：假设 X=0(最左端) 是 50cm，X=WARP_W(最右端) 是 300cm
-    MIN_CM = 50
-    MAX_CM = 300
-
-    # Collect raw detections for stabilization
+    # 物理映射：最左边的线是起点(0cm)，往右第一条是50cm，之后每条+5cm
     raw_detections = []
+    if len(peaks) >= 2:
+        sorted_peaks = sorted(peaks)
+        x_zero = sorted_peaks[0]       # 起点线（0cm）
+        x_50 = sorted_peaks[1]         # 第一条刻度线（50cm）
+        px_per_cm = (x_50 - x_zero) / 50.0  # 像素/厘米
 
-    for peak_x in peaks:
-        peak_val = projection[peak_x]
+        for peak_x in sorted_peaks:
+            peak_val = projection[peak_x]
+            is_major_line = peak_val > (255 * (WARP_H * 0.8))
 
-        # 区分长短线：长线在竖直方向跨越的像素更多
-        # 如果满高是 400，长线可能接近 400*255，短线可能只有 300*255
-        is_major_line = peak_val > (255 * (WARP_H * 0.8)) # 长度超过80%认为是长线
+            cm_value = (peak_x - x_zero) / px_per_cm
+            # 吸附到最近的 5cm
+            cm_rounded = round(cm_value / 5.0) * 5
 
-        # 线性插值计算当前 X 坐标对应的物理厘米数
-        # 如果你的画面是左边300cm，右边50cm，把这里的逻辑反过来即可
-        cm_value = MIN_CM + (peak_x / WARP_W) * (MAX_CM - MIN_CM)
-
-        # 吸附到最近的 5cm 刻度
-        cm_rounded = round(cm_value / 5.0) * 5
-
-        raw_detections.append((peak_x, cm_rounded))
+            raw_detections.append((peak_x, cm_rounded))
+    elif len(peaks) == 1:
+        # 只检测到一条线，无法确定比例，标记为起点
+        raw_detections.append((peaks[0], 0))
 
     # If tracker provided, update and get stabilized values
     if tracker is not None:
@@ -163,16 +161,23 @@ def process_frame(frame, tracker=None):
     for peak_x, cm_rounded in draw_detections:
         peak_val = projection[peak_x] if peak_x < len(projection) else 0
         is_major_line = peak_val > (255 * (WARP_H * 0.8))
+        is_zero_line = (cm_rounded == 0)
 
-        color = (0, 0, 255) if is_major_line else (255, 0, 0)
-        thickness = 2 if is_major_line else 1
+        if is_zero_line:
+            color = (0, 255, 255)  # 黄色 = 起点
+            thickness = 3
+        elif is_major_line:
+            color = (0, 0, 255)    # 红色 = 大刻度线
+            thickness = 2
+        else:
+            color = (255, 0, 0)    # 蓝色 = 小刻度线
+            thickness = 1
 
-        # 【修改】：绘制竖线
         cv2.line(warped_display, (peak_x, 0), (peak_x, WARP_H), color, thickness)
 
-        # 错开长短线的文字显示位置，避免重叠
         text_y = 30 if is_major_line else WARP_H - 20
-        cv2.putText(warped_display, f"{int(cm_rounded)}", (peak_x + 5, text_y),
+        label = "START" if is_zero_line else f"{int(cm_rounded)}"
+        cv2.putText(warped_display, label, (peak_x + 5, text_y),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 1)
 
     return display, warped_display, binary
